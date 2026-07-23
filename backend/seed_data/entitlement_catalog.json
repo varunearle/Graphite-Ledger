@@ -1,0 +1,123 @@
+[
+  {
+    "entitlement_id": "CR-UBER",
+    "category": "credit",
+    "name": "Uber Cash",
+    "description": "Monthly Uber Cash credit",
+    "dollar_value": 15.0,
+    "frequency": "monthly",
+    "merchant_match": "UBER",
+    "trigger_event": null,
+    "max_uses_per_period": 1
+  },
+  {
+    "entitlement_id": "CR-DINING",
+    "category": "credit",
+    "name": "Dining Credit",
+    "description": "Monthly dining statement credit",
+    "dollar_value": 10.0,
+    "frequency": "monthly",
+    "merchant_match": "RESTAURANT",
+    "trigger_event": null,
+    "max_uses_per_period": 1
+  },
+  {
+    "entitlement_id": "CR-STREAM",
+    "category": "credit",
+    "name": "Streaming Credit",
+    "description": "Monthly streaming statement credit",
+    "dollar_value": 12.0,
+    "frequency": "monthly",
+    "merchant_match": "STREAMING",
+    "trigger_event": null,
+    "max_uses_per_period": 1
+  },
+  {
+    "entitlement_id": "CR-AIRLINE",
+    "category": "credit",
+    "name": "Airline Fee Credit",
+    "description": "Annual airline incidental fee credit",
+    "dollar_value": 200.0,
+    "frequency": "annual",
+    "merchant_match": "AIRLINE_FEE",
+    "trigger_event": null,
+    "max_uses_per_period": 1
+  },
+  {
+    "entitlement_id": "CR-HOTEL",
+    "category": "credit",
+    "name": "Hotel Credit",
+    "description": "Annual property credit at partner hotels",
+    "dollar_value": 100.0,
+    "frequency": "annual",
+    "merchant_match": "PARTNER_HOTEL",
+    "trigger_event": null,
+    "max_uses_per_period": 1
+  },
+  {
+    "entitlement_id": "LG-CENTURION",
+    "category": "lounge",
+    "name": "Centurion Lounge Access",
+    "description": "Complimentary lounge visits",
+    "dollar_value": 65.0,
+    "frequency": "per_visit",
+    "merchant_match": "CENTURION_LOUNGE",
+    "trigger_event": null,
+    "max_uses_per_period": 999
+  },
+  {
+    "entitlement_id": "LG-PRIORITY",
+    "category": "lounge",
+    "name": "Priority Pass Visit",
+    "description": "Complimentary Priority Pass network visit",
+    "dollar_value": 32.0,
+    "frequency": "per_visit",
+    "merchant_match": "PRIORITY_PASS_LOUNGE",
+    "trigger_event": null,
+    "max_uses_per_period": 999
+  },
+  {
+    "entitlement_id": "PR-TRIPDELAY",
+    "category": "protection",
+    "name": "Trip Delay Protection",
+    "description": "Reimbursement for delays on covered trips",
+    "dollar_value": 500.0,
+    "frequency": "per_incident",
+    "merchant_match": null,
+    "trigger_event": "FLIGHT_PURCHASE",
+    "max_uses_per_period": 1
+  },
+  {
+    "entitlement_id": "PR-BAGGAGE",
+    "category": "protection",
+    "name": "Baggage Insurance",
+    "description": "Coverage for lost/delayed baggage on covered trips",
+    "dollar_value": 1250.0,
+    "frequency": "per_incident",
+    "merchant_match": null,
+    "trigger_event": "FLIGHT_PURCHASE",
+    "max_uses_per_period": 1
+  },
+  {
+    "entitlement_id": "PR-PURCHASE",
+    "category": "protection",
+    "name": "Purchase Protection",
+    "description": "Coverage for damaged/stolen eligible purchases",
+    "dollar_value": 1000.0,
+    "frequency": "per_incident",
+    "merchant_match": null,
+    "trigger_event": "ELIGIBLE_PURCHASE",
+    "max_uses_per_period": 1
+  },
+  {
+    "entitlement_id": "PR-CARRENTAL",
+    "category": "protection",
+    "name": "Car Rental Loss/Damage Waiver",
+    "description": "Coverage when rental is paid with the card",
+    "dollar_value": 75000.0,
+    "frequency": "per_incident",
+    "merchant_match": null,
+    "trigger_event": "CAR_RENTAL",
+    "max_uses_per_period": 1
+  }
+]

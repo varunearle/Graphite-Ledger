@@ -1,0 +1,48 @@
+:root {
+  --paper: #FBFAF6;
+  --paper-dim: #F2F0E9;
+  --ink: #1E2128;
+  --ink-soft: #565C68;
+  --ink-faint: #9BA0AA;
+  --rule: #DCD8CC;
+  --gold: #A97E1E;
+  --gold-soft: #F3E7CB;
+  --forest: #34594B;
+  --forest-soft: #E1EBE6;
+  --rust: #A8451F;
+  --rust-soft: #F5E2D9;
+
+  --display: 'Fraunces', Georgia, serif;
+  --body: 'Inter', -apple-system, sans-serif;
+  --mono: 'IBM Plex Mono', 'SF Mono', monospace;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--body);
+}
+
+#root {
+  min-height: 100vh;
+}
+
+::selection {
+  background: var(--gold-soft);
+}
+
+button {
+  font-family: var(--body);
+}
+
+a { color: inherit; }
+
+.mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+@media (prefers-reduced-motion: reduce) {
+  * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}

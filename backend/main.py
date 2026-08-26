@@ -21,22 +21,23 @@ engine functions are storage-agnostic (they operate on plain dicts/dataclasses).
 """
 
 import csv
+import io
 import json
 import os
 from datetime import date
-from typing import Optional
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
 
-from data_generator import Entitlement, CardMember, CYCLE_START, CYCLE_END
-from entitlement_engine import map_entitlements_all_members, map_entitlements_for_member
-from valuation_engine import quantify_all_members, quantify_member, portfolio_rollup
-from nudge_engine import NudgeRuleEngine, NudgeFatigueController, URGENCY_LABEL
+from data_generator import CYCLE_END, CYCLE_START, CardMember, Entitlement
 from effectiveness_engine import compute_nudge_effectiveness
+from entitlement_engine import map_entitlements_all_members, map_entitlements_for_member
+from nudge_engine import URGENCY_LABEL, NudgeFatigueController, NudgeRuleEngine
 from risk_model import compute_portfolio_risk
 from segment_analytics import compute_segment_rollup
+from valuation_engine import portfolio_rollup, quantify_all_members, quantify_member
 
 BASE_DIR = os.path.dirname(__file__)
 SEED_DIR = os.path.join(BASE_DIR, "seed_data")
@@ -108,6 +109,21 @@ RISK_SCORES = compute_portfolio_risk(MEMBERS, ENTITLEMENT_MAP, VALUATIONS)
 SEGMENT_ROLLUP = compute_segment_rollup(MEMBERS, VALUATIONS, RISK_SCORES)
 
 
+def _dedupe_latest_nudges(nudges):
+    """Collapse repeated nudges for the same benefit down to the most recent
+    one. A member with several qualifying transactions while one entitlement
+    sits unclaimed (e.g. multiple flight purchases in a year the airline fee
+    credit never gets used) would otherwise pile up N identical "act now"
+    cards on their dashboard instead of one current reminder. Dict insertion
+    order keeps first-seen position but `[key] = value` always overwrites
+    with the latest value, so this naturally keeps the most recent Nudge
+    per (headline, category) out of a chronologically-ordered list."""
+    latest_by_key = {}
+    for n in nudges:
+        latest_by_key[(n.headline, n.category)] = n
+    return list(latest_by_key.values())
+
+
 def _nudge_to_dict(n):
     return {
         "headline": n.headline, "body": n.body, "dollar_value": n.dollar_value,
@@ -138,7 +154,7 @@ def member_dashboard(member_id: str):
     valuation = VALUATIONS[member_id]
     member = MEMBERS_BY_ID[member_id]
     recent_nudges = sorted(
-        NUDGES_BY_MEMBER.get(member_id, []),
+        _dedupe_latest_nudges(NUDGES_BY_MEMBER.get(member_id, [])),
         key=lambda n: n.urgency != "high"
     )[:5]
 
@@ -188,8 +204,8 @@ class SimulatedPurchase(BaseModel):
     member_id: str
     category: str          # e.g. "FLIGHT_PURCHASE", "RESTAURANT", "STREAMING"
     merchant: str
-    amount: float
-    txn_date: Optional[str] = None
+    amount: float = Field(gt=0, description="Transaction amount in USD; must be positive")
+    txn_date: str | None = None
 
 
 @app.post("/api/simulate-purchase")
@@ -198,30 +214,74 @@ def simulate_purchase(purchase: SimulatedPurchase):
     in real time — demonstrates Task 4 and the fatigue cap without waiting
     for a batch cycle. If this member has already hit their weekly cap of
     non-high-urgency nudges, matching low/medium nudges are silently routed
-    to the digest instead of returned here (high-urgency always comes through)."""
+    to the digest instead of returned here (high-urgency always comes through).
+
+    Unlike a purely cosmetic demo hook, the simulated transaction is actually
+    appended to the in-memory transaction stream and this member's
+    entitlement mapping / valuation are recomputed on the spot — along with
+    every cohort-relative figure that could shift as a result (risk
+    percentiles, segment rollup, nudge-effectiveness). A follow-up GET to the
+    dashboard reflects the purchase everywhere, not just in the nudge feed.
+    """
     if purchase.member_id not in MEMBERS_BY_ID:
         raise HTTPException(404, "Member not found")
+    if purchase.category not in NudgeRuleEngine.RULES:
+        raise HTTPException(
+            400,
+            f"Unknown category '{purchase.category}'. Must be one of: "
+            f"{', '.join(sorted(NudgeRuleEngine.RULES))}",
+        )
+    if purchase.txn_date is not None:
+        try:
+            date.fromisoformat(purchase.txn_date)
+        except ValueError as e:
+            raise HTTPException(400, "txn_date must be an ISO date (YYYY-MM-DD)") from e
+
+    global RISK_SCORES, SEGMENT_ROLLUP, NUDGE_EFFECTIVENESS
+
+    member_id = purchase.member_id
+    # txn_id derived from the pre-append length of TRANSACTIONS, which only
+    # ever grows — guarantees a fresh id on every call, unlike a naive
+    # len()-based id computed against a list that's never appended to.
     txn = {
-        "txn_id": f"SIM-{purchase.member_id}-{len(TRANSACTIONS)}",
-        "member_id": purchase.member_id,
+        "txn_id": f"SIM-{member_id}-{len(TRANSACTIONS)}",
+        "member_id": member_id,
         "date": purchase.txn_date or str(CYCLE_END),
         "merchant": purchase.merchant,
         "category": purchase.category,
         "amount": purchase.amount,
     }
-    member_statuses = ENTITLEMENT_MAP.get(purchase.member_id, [])
-    live_nudges = NUDGE_ENGINE.evaluate_transaction(txn, member_statuses)
-    # Refresh this member's cached live-nudge list so subsequent dashboard
-    # reads reflect this simulated event.
-    NUDGES_BY_MEMBER.setdefault(purchase.member_id, []).extend(live_nudges)
+    TRANSACTIONS.append(txn)
 
+    member_statuses = ENTITLEMENT_MAP.get(member_id, [])
+    live_nudges = NUDGE_ENGINE.evaluate_transaction(txn, member_statuses)
+    NUDGES_BY_MEMBER.setdefault(member_id, []).extend(live_nudges)
+    ALL_NUDGES.extend(live_nudges)
+
+    # Re-derive this member's mapping/valuation from the updated transaction
+    # stream, then the portfolio-wide figures downstream of it. Risk is
+    # scored by percentile against the cohort, so one member's change can
+    # shift everyone's rank — cheap to redo in full at this dataset size
+    # (tens of members, thousands of transactions), so we just do it.
+    ENTITLEMENT_MAP[member_id] = map_entitlements_for_member(
+        member_id, TRANSACTIONS, CATALOG, CYCLE_START, CYCLE_END
+    )
+    VALUATIONS[member_id] = quantify_member(member_id, ENTITLEMENT_MAP[member_id], CURRENT_CYCLE)
+    RISK_SCORES = compute_portfolio_risk(MEMBERS, ENTITLEMENT_MAP, VALUATIONS)
+    SEGMENT_ROLLUP = compute_segment_rollup(MEMBERS, VALUATIONS, RISK_SCORES)
+    NUDGE_EFFECTIVENESS = compute_nudge_effectiveness(ALL_NUDGES, ENTITLEMENT_MAP)
+
+    risk = RISK_SCORES.get(member_id)
     return {
         "transaction": txn,
         "nudges_fired": [_nudge_to_dict(n) for n in live_nudges],
         "weekly_live_count": FATIGUE_CONTROLLER.live_count_this_week(
-            purchase.member_id, date.fromisoformat(txn["date"])
+            member_id, date.fromisoformat(txn["date"])
         ),
         "weekly_cap": FATIGUE_CONTROLLER.weekly_cap,
+        "updated_lifetime_unclaimed": VALUATIONS[member_id]["lifetime_unclaimed"],
+        "updated_risk_score": risk["risk_score"] if risk else None,
+        "updated_risk_tier": risk["risk_tier"] if risk else None,
     }
 
 
@@ -251,6 +311,34 @@ def portfolio_members():
 # ---------------------------------------------------------------------------
 # Routes — new features
 # ---------------------------------------------------------------------------
+
+@app.get("/api/portfolio/export.csv")
+def export_portfolio_csv():
+    """Feature: stakeholder-ready CSV export — the same member-level figures
+    behind the Amex-view table and risk list, in a format a benefits team can
+    drop straight into a spreadsheet for the benefit-program ROI report."""
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow([
+        "member_id", "name", "persona", "tenure_months",
+        "lifetime_unclaimed", "lifetime_used", "utilization_rate",
+        "armed_protection_value", "risk_score", "risk_tier",
+    ])
+    ranked = sorted(VALUATIONS.items(), key=lambda kv: -kv[1]["lifetime_unclaimed"])
+    for mid, v in ranked:
+        member = MEMBERS_BY_ID[mid]
+        risk = RISK_SCORES.get(mid, {})
+        writer.writerow([
+            mid, member.name, member.persona, member.tenure_months,
+            v["lifetime_unclaimed"], v["lifetime_used"], v["utilization_rate"],
+            v["armed_protection_value"], risk.get("risk_score"), risk.get("risk_tier"),
+        ])
+    return Response(
+        content=buffer.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="graphite-ledger-portfolio-{CURRENT_CYCLE}.csv"'},
+    )
+
 
 @app.get("/api/members/{member_id}/digest")
 def member_digest(member_id: str):

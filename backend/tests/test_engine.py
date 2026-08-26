@@ -14,16 +14,17 @@ Two validation tracks:
 Run with: pytest -v  (from the backend/ directory)
 """
 
-import sys
 import os
+import sys
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from datetime import date
+
 from data_generator import Entitlement
 from entitlement_engine import map_entitlements_for_member
-from valuation_engine import quantify_member
 from nudge_engine import NudgeRuleEngine
-
+from valuation_engine import quantify_member
 
 # A small hand-built catalog so ground truth is fully known
 TEST_CATALOG = [

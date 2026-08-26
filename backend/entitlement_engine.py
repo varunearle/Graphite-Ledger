@@ -22,10 +22,9 @@ Design notes
   expired monthly credit — protection value isn't gone, just unclaimed reserve.
 """
 
+from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Optional
-from collections import defaultdict
 
 
 @dataclass
@@ -38,7 +37,7 @@ class EntitlementStatus:
     dollar_value: float
     use_count: int = 0
     evidence_txn_ids: list = field(default_factory=list)
-    linked_trip_txn_id: Optional[str] = None   # for protection tied to a specific purchase
+    linked_trip_txn_id: str | None = None   # for protection tied to a specific purchase
 
 
 def _period_label(d: date, frequency: str) -> str:

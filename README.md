@@ -9,7 +9,7 @@ and delivers a personalized nudge at the moment that value becomes actionable.
 
 ## Two ways to see it
 
-**1. Zero-setup demo (open this first):** `graphite-ledger-demo.html`
+**1. Zero-setup demo (open this first):** `standalone-demo/index.html`
 Open it directly in any browser. It embeds real, pre-computed output from the
 actual Python engine for all 25 synthetic card members — including a fully
 working "post a transaction, watch a nudge fire" simulator that runs the same
@@ -17,8 +17,8 @@ trigger logic client-side. No install, no server. This is what to pull up if
 you're pitching in the next 10 minutes.
 
 **2. Full stack (what you'd actually ship):** `backend/` + `frontend/`
-FastAPI + pandas backend, React frontend, Postgres/Snowflake-compatible
-schema. See **Running it** below.
+FastAPI backend, React frontend, Postgres/Snowflake-compatible schema. See
+**Running it** below.
 
 ---
 
@@ -99,7 +99,68 @@ research into how fintech/loyalty platforms handle it in production.
    trigger logic) is visibly demonstrable, not just true in the backend.
 
 All 5 are covered by `backend/tests/test_new_features.py` (15 tests,
-alongside the original 9 in `test_engine.py` — 24 total, all passing).
+alongside the original 9 in `test_engine.py`). Route-level behavior (below)
+adds a further 9 in `test_api.py` — **33 tests total, all passing.**
+
+---
+
+## Hardening pass: bugs fixed, tooling added
+
+A repo audit surfaced a handful of real bugs and gaps beyond the original
+scope. Fixed, in order of how visible they were:
+
+1. **Duplicate nudge cards on the dashboard.** A member with several
+   qualifying transactions while one entitlement sat unclaimed all cycle
+   (e.g. a frequent flyer booking multiple flights while the annual airline
+   credit never gets used) piled up one identical "act now" card per
+   transaction — up to 5 copies of the same `$200 Airline Fee Credit` card
+   in testing. This affected **both** the React dashboard and the
+   standalone demo's pre-baked data. Fixed by collapsing the active-nudge
+   feed to the most recent nudge per distinct benefit (`main.py`,
+   `_dedupe_latest_nudges`).
+2. **`simulate-purchase` was cosmetic.** Posting a transaction fired a
+   nudge card but never touched the member's actual valuation — the
+   transaction wasn't persisted, so a follow-up dashboard read showed the
+   exact same numbers, and the generated `txn_id` reused
+   `len(TRANSACTIONS)` against a list that never grew, so repeated
+   simulated purchases in the same session collided on the same id. Fixed:
+   the simulated transaction is now appended to the in-memory stream with a
+   guaranteed-unique id, and the member's entitlement mapping, valuation,
+   risk score, segment rollup, and nudge-effectiveness figures are all
+   recomputed on the spot — a follow-up `GET` reflects the purchase
+   everywhere, not just in the nudge feed. Also added input validation
+   (category must be a real trigger category, amount must be positive).
+3. **`segment_analytics.py` silently dropped a computed figure.** It summed
+   each segment's total used value and then never returned it. Now surfaced
+   as `total_lifetime_used`.
+4. **The standalone demo's data had no documented way to regenerate.** A
+   213 KB JSON blob sat at the repo root, hand-copied into
+   `standalone-demo/index.html`'s embedded `<script>` tag, with nothing
+   tying either to the engine that produced them — so they could silently
+   go stale (and had: they still carried the duplicate-nudge bug above).
+   `backend/generate_standalone_bundle.py` now builds both directly from
+   the same engine output the live API serves.
+5. **Unused, heavy dependencies.** `pandas` and `scikit-learn` were listed
+   in `requirements-dev.txt` but never imported anywhere — `scikit-learn`
+   in particular contradicts `risk_model.py`'s own stated design ("No ML
+   library is used deliberately"). Removed.
+6. **No lint, no CI, no committed lockfile.** Added `ruff` (backend) and
+   `eslint` (frontend, flat config) with both wired into
+   `.github/workflows/ci.yml` alongside `pytest` and `vite build`, and
+   committed `frontend/package-lock.json` so `npm ci` is reproducible.
+
+Plus a few additions purely for polish: a portfolio CSV export
+(`GET /api/portfolio/export.csv`), search + sortable columns on the
+Amex-view member table, a persisted light/dark theme toggle, and a React
+error boundary with per-panel fetch-error handling so a backend hiccup
+degrades gracefully instead of a blank screen.
+
+*Known, deliberately-not-fixed issue:* `npm audit` flags a moderate,
+dev-server-only advisory in `esbuild` (bundled by Vite 5). The fix requires
+jumping to Vite 7+, which — as of this pass — means Vite's new
+Rolldown-based bundler and a different peer-dependency set entirely; that's
+a real migration, not a patch bump, so it's left as a follow-up rather than
+rushed in here. It does not affect production builds.
 
 ---
 
@@ -108,18 +169,26 @@ alongside the original 9 in `test_engine.py` — 24 total, all passing).
 ```bash
 # Backend
 cd backend
-pip install -r requirements.txt --break-system-packages   # or use a venv
+pip install -r requirements-dev.txt --break-system-packages   # or use a venv
 python3 data_generator.py     # regenerates seed_data/ (already included)
 uvicorn main:app --reload --port 8000
 
-# Tests
-pytest tests/test_engine.py -v
+# Lint + tests
+ruff check .
+pytest tests/ -v
+
+# Regenerate the standalone demo's bundled data after any engine/data change
+python3 generate_standalone_bundle.py
 
 # Frontend (separate terminal)
 cd frontend
 npm install
+npm run lint
 npm run dev                    # http://localhost:5173, proxies /api to :8000
 ```
+
+CI (`.github/workflows/ci.yml`) runs all of the above — `ruff`, `pytest`,
+`eslint`, and `vite build` — on every push and PR to `main`.
 
 ## Deploying (GitHub + Vercel, no local server needed)
 
@@ -189,8 +258,10 @@ instance (Vercel Postgres, Neon, Supabase, etc.).
    a monthly digest.
 4. Switch to **"Amex view"** — lead with the "are the nudges actually
    working?" conversion-rate panel, then the segment breakdown table, then
-   the portfolio member list with its per-member risk badges. This is the
-   number that's reportable to stakeholders as benefit-program ROI.
+   the portfolio member list with its per-member risk badges. Search or
+   sort the table, then hit **Download CSV** — this is the artifact that's
+   actually reportable to stakeholders as benefit-program ROI, not just a
+   number on screen.
 5. Go back to a member view and click the simulator on a low-value trigger
    (e.g. "Dine out") 3-4 times in a row — the 4th click gets silently
    routed to that member's digest instead of firing live, demonstrating the

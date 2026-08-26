@@ -17,6 +17,23 @@
   --mono: 'IBM Plex Mono', 'SF Mono', monospace;
 }
 
+/* Dark palette — same roles, ledger-on-slate instead of ledger-on-paper.
+   Toggled via a `data-theme` attribute on <html> (see App.jsx useTheme). */
+:root[data-theme='dark'] {
+  --paper: #16181D;
+  --paper-dim: #1E2128;
+  --ink: #EDEBE3;
+  --ink-soft: #A7ACB8;
+  --ink-faint: #6B7078;
+  --rule: #333844;
+  --gold: #D9A94A;
+  --gold-soft: #3A311D;
+  --forest: #6FAF95;
+  --forest-soft: #1C2E27;
+  --rust: #DD8A63;
+  --rust-soft: #3A2620;
+}
+
 * { box-sizing: border-box; }
 
 html, body {
@@ -25,6 +42,7 @@ html, body {
   background: var(--paper);
   color: var(--ink);
   font-family: var(--body);
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 
 #root {

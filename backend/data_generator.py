@@ -13,13 +13,12 @@ This is deliberately deterministic (seeded) so entitlement-mapping accuracy can 
 validated against known ground truth in tests/test_engine.py.
 """
 
-import random
-import json
 import csv
+import json
 import os
-from datetime import date, timedelta, datetime
-from dataclasses import dataclass, asdict, field
-from typing import Optional
+import random
+from dataclasses import asdict, dataclass
+from datetime import date, timedelta
 
 random.seed(42)
 
@@ -38,8 +37,8 @@ class Entitlement:
     description: str
     dollar_value: float           # face value per use / per period
     frequency: str                 # "monthly" | "annual" | "per_trip" | "per_incident"
-    merchant_match: Optional[str]  # substring/category match used to detect redemption
-    trigger_event: Optional[str] = None  # for protection: what purchase category arms it
+    merchant_match: str | None  # substring/category match used to detect redemption
+    trigger_event: str | None = None  # for protection: what purchase category arms it
     max_uses_per_period: int = 1
 
 
@@ -140,11 +139,11 @@ def gen_transactions(members):
             for _ in range(random.randint(6, 14)):
                 d = cycle_month + timedelta(days=random.randint(0, 27))
                 merchant = random.choice(MERCHANTS["OTHER"])
-                txns.append(dict(
-                    txn_id=f"T-{txn_id:06d}", member_id=member.member_id,
-                    date=str(d), merchant=merchant, category="OTHER",
-                    amount=round(random.uniform(8, 120), 2),
-                ))
+                txns.append({
+                    "txn_id": f"T-{txn_id:06d}", "member_id": member.member_id,
+                    "date": str(d), "merchant": merchant, "category": "OTHER",
+                    "amount": round(random.uniform(8, 120), 2),
+                })
                 txn_id += 1
 
             # Persona-weighted category spend (may or may not trigger entitlement match)
@@ -163,11 +162,11 @@ def gen_transactions(members):
                         "AIRLINE_FEE": round(random.uniform(25, 60), 2),
                         "PARTNER_HOTEL": round(random.uniform(200, 500), 2),
                     }.get(category, round(random.uniform(20, 100), 2))
-                    txns.append(dict(
-                        txn_id=f"T-{txn_id:06d}", member_id=member.member_id,
-                        date=str(d), merchant=merchant, category=category,
-                        amount=amount,
-                    ))
+                    txns.append({
+                        "txn_id": f"T-{txn_id:06d}", "member_id": member.member_id,
+                        "date": str(d), "merchant": merchant, "category": category,
+                        "amount": amount,
+                    })
                     txn_id += 1
     return txns
 

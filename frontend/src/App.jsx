@@ -1,13 +1,36 @@
-import React, { useEffect, useState, useCallback } from 'react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import './App.css'
 
 // In local dev, Vite proxies /api -> http://localhost:8000 (see vite.config.js).
 // In production (e.g. Vercel/Render), set VITE_API_URL to your deployed
 // backend's base URL as an env var.
 const API = `${import.meta.env.VITE_API_URL || ''}/api`
+const THEME_KEY = 'graphite-ledger-theme'
 
 function fmt(n) {
   return (n ?? 0).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })
+}
+
+// Thin wrapper around fetch that turns a non-2xx response into a thrown
+// Error carrying the backend's own detail message (FastAPI's
+// HTTPException body is `{"detail": "..."}`) instead of silently returning
+// an error-shaped JSON object that downstream code would try to render as
+// if it were real data.
+async function fetchJson(url, options) {
+  const res = await fetch(url, options)
+  if (!res.ok) {
+    let detail = res.statusText
+    try {
+      const body = await res.json()
+      if (body?.detail) {
+        detail = typeof body.detail === 'string' ? body.detail : JSON.stringify(body.detail)
+      }
+    } catch {
+      // response wasn't JSON — fall back to statusText
+    }
+    throw new Error(detail || `Request failed (${res.status})`)
+  }
+  return res.json()
 }
 
 function CountUp({ value, prefix = '$' }) {
@@ -39,6 +62,15 @@ function RiskBadge({ tier, score }) {
     <span className={`risk-badge risk-${tier}`}>
       {RISK_TIER_LABEL[tier]} <span className="mono">{score}</span>
     </span>
+  )
+}
+
+function ErrorNote({ message, onRetry }) {
+  return (
+    <div className="error-note">
+      <div className="error-note-text">Couldn't load this — {message}</div>
+      {onRetry && <button className="btn-secondary" onClick={onRetry}>Retry</button>}
+    </div>
   )
 }
 
@@ -114,13 +146,15 @@ function Simulator({ memberId, onFired }) {
   const [category, setCategory] = useState(SIM_CATEGORIES[0].value)
   const [loading, setLoading] = useState(false)
   const [result, setResult] = useState(null)
+  const [error, setError] = useState(null)
 
   const fire = useCallback(async () => {
     setLoading(true)
     setResult(null)
+    setError(null)
     const sim = SIM_CATEGORIES.find(c => c.value === category)
     try {
-      const res = await fetch(`${API}/simulate-purchase`, {
+      const data = await fetchJson(`${API}/simulate-purchase`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -128,11 +162,10 @@ function Simulator({ memberId, onFired }) {
           amount: category === 'FLIGHT_PURCHASE' ? 412.0 : 45.0,
         }),
       })
-      const data = await res.json()
       setResult(data)
       if (onFired) onFired()
     } catch (e) {
-      setResult({ error: true })
+      setError(e.message)
     } finally {
       setLoading(false)
     }
@@ -149,7 +182,8 @@ function Simulator({ memberId, onFired }) {
           {loading ? 'Posting…' : 'Post transaction'}
         </button>
       </div>
-      {result && !result.error && (
+      {error && <div className="sim-error">Couldn't post that transaction — {error}</div>}
+      {result && (
         <div className="sim-result">
           <div className="sim-txn mono">
             {result.transaction.merchant} · ${result.transaction.amount.toFixed(2)}
@@ -171,6 +205,12 @@ function Simulator({ memberId, onFired }) {
               {result.weekly_live_count}/{result.weekly_cap} minor nudges used this week
             </div>
           )}
+          {result.updated_lifetime_unclaimed != null && (
+            <div className="sim-live-note">
+              Dashboard updated live — lifetime unclaimed is now{' '}
+              <span className="mono">${fmt(result.updated_lifetime_unclaimed)}</span>.
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -182,7 +222,11 @@ function DigestPanel({ memberId, refreshKey }) {
   const [open, setOpen] = useState(false)
 
   useEffect(() => {
-    fetch(`${API}/members/${memberId}/digest`).then(r => r.json()).then(setDigest)
+    let cancelled = false
+    fetchJson(`${API}/members/${memberId}/digest`)
+      .then(d => { if (!cancelled) setDigest(d) })
+      .catch(() => { if (!cancelled) setDigest(null) })
+    return () => { cancelled = true }
   }, [memberId, refreshKey])
 
   if (!digest || digest.items.length === 0) return null
@@ -210,19 +254,26 @@ function DigestPanel({ memberId, refreshKey }) {
 
 function MemberDashboard({ memberId, refreshKey, onSimFired }) {
   const [data, setData] = useState(null)
+  const [error, setError] = useState(null)
+  const [retryTick, setRetryTick] = useState(0)
 
   useEffect(() => {
     let cancelled = false
-    fetch(`${API}/members/${memberId}/dashboard`).then(r => r.json()).then(d => {
-      if (!cancelled) setData(d)
-    })
+    fetchJson(`${API}/members/${memberId}/dashboard`)
+      .then(d => { if (!cancelled) { setData(d); setError(null) } })
+      .catch(e => { if (!cancelled) setError(e.message) })
     return () => { cancelled = true }
-  }, [memberId, refreshKey])
+  }, [memberId, refreshKey, retryTick])
 
+  if (!data && error) return <ErrorNote message={error} onRetry={() => setRetryTick(t => t + 1)} />
   if (!data) return <div className="loading">Loading ledger…</div>
 
   return (
     <>
+      {error && (
+        <div className="stale-banner">Couldn't refresh — showing the last-loaded numbers. {error}</div>
+      )}
+
       <section className="hero">
         <div className="hero-left">
           <div className="eyebrow">Lifetime value left unclaimed</div>
@@ -283,7 +334,11 @@ function MemberDashboard({ memberId, refreshKey, onSimFired }) {
 function EffectivenessPanel() {
   const [eff, setEff] = useState(null)
   useEffect(() => {
-    fetch(`${API}/portfolio/nudge-effectiveness`).then(r => r.json()).then(setEff)
+    let cancelled = false
+    fetchJson(`${API}/portfolio/nudge-effectiveness`)
+      .then(d => { if (!cancelled) setEff(d) })
+      .catch(() => { if (!cancelled) setEff(null) })
+    return () => { cancelled = true }
   }, [])
   if (!eff) return null
 
@@ -317,7 +372,11 @@ function EffectivenessPanel() {
 function SegmentPanel() {
   const [segments, setSegments] = useState(null)
   useEffect(() => {
-    fetch(`${API}/portfolio/segments`).then(r => r.json()).then(setSegments)
+    let cancelled = false
+    fetchJson(`${API}/portfolio/segments`)
+      .then(d => { if (!cancelled) setSegments(d) })
+      .catch(() => { if (!cancelled) setSegments(null) })
+    return () => { cancelled = true }
   }, [])
   if (!segments) return null
 
@@ -351,19 +410,63 @@ function SegmentPanel() {
   )
 }
 
+const SORT_COLUMNS = [
+  { key: 'name', label: 'Member' },
+  { key: 'lifetime_unclaimed', label: 'Unclaimed' },
+  { key: 'utilization_rate', label: 'Utilization' },
+  { key: 'risk_score', label: 'Risk' },
+]
+
 function PortfolioView() {
   const [rollup, setRollup] = useState(null)
   const [members, setMembers] = useState([])
+  const [error, setError] = useState(null)
+  const [retryTick, setRetryTick] = useState(0)
+  const [search, setSearch] = useState('')
+  const [sortKey, setSortKey] = useState('lifetime_unclaimed')
+  const [sortDir, setSortDir] = useState('desc')
 
   useEffect(() => {
-    fetch(`${API}/portfolio/rollup`).then(r => r.json()).then(setRollup)
-    fetch(`${API}/portfolio/members`).then(r => r.json()).then(list => {
-      setMembers([...list].sort((a, b) => b.lifetime_unclaimed - a.lifetime_unclaimed))
-    })
-  }, [])
+    let cancelled = false
+    Promise.all([
+      fetchJson(`${API}/portfolio/rollup`),
+      fetchJson(`${API}/portfolio/members`),
+    ]).then(([rollupData, list]) => {
+      if (cancelled) return
+      setRollup(rollupData)
+      setMembers(list)
+      setError(null)
+    }).catch(e => { if (!cancelled) setError(e.message) })
+    return () => { cancelled = true }
+  }, [retryTick])
 
+  const sorted = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    const filtered = q
+      ? members.filter(m => m.name.toLowerCase().includes(q) || m.persona.replace(/_/g, ' ').toLowerCase().includes(q))
+      : members
+    const dir = sortDir === 'asc' ? 1 : -1
+    return [...filtered].sort((a, b) => {
+      if (sortKey === 'name') return dir * a.name.localeCompare(b.name)
+      const av = a[sortKey] ?? -Infinity
+      const bv = b[sortKey] ?? -Infinity
+      return dir * (av - bv)
+    })
+  }, [members, search, sortKey, sortDir])
+
+  if (error) return <ErrorNote message={error} onRetry={() => setRetryTick(t => t + 1)} />
   if (!rollup) return <div className="loading">Loading portfolio…</div>
-  const maxVal = Math.max(...members.map(m => m.lifetime_unclaimed), 1)
+
+  function toggleSort(key) {
+    if (key === sortKey) {
+      setSortDir(d => (d === 'desc' ? 'asc' : 'desc'))
+    } else {
+      setSortKey(key)
+      setSortDir(key === 'name' ? 'asc' : 'desc')
+    }
+  }
+
+  const maxVal = Math.max(...sorted.map(m => m.lifetime_unclaimed), 1)
 
   return (
     <>
@@ -389,36 +492,130 @@ function PortfolioView() {
       <SegmentPanel />
 
       <section className="slips-section">
-        <div className="section-title">Members ranked by unclaimed value</div>
+        <div className="section-title-row">
+          <div className="section-title">Members ranked by unclaimed value</div>
+          <div className="portfolio-controls">
+            <input
+              className="portfolio-search"
+              type="search"
+              placeholder="Search name or segment…"
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+              aria-label="Search members"
+            />
+            <a className="btn-secondary" href={`${API}/portfolio/export.csv`}>Download CSV</a>
+          </div>
+        </div>
         <div className="portfolio-table">
-          {members.map(m => (
-            <div className="portfolio-row" key={m.member_id}>
-              <div className="pr-name">{m.name}<span className="pr-persona">{m.persona.replace(/_/g, ' ')}</span></div>
-              <div className="pr-track">
-                <div className="pr-fill" style={{ width: `${(m.lifetime_unclaimed / maxVal) * 100}%` }} />
+          <div className="portfolio-row portfolio-header">
+            {SORT_COLUMNS.map((col, i) => (
+              <React.Fragment key={col.key}>
+                <button
+                  className={`pr-sort${sortKey === col.key ? ' active' : ''}`}
+                  onClick={() => toggleSort(col.key)}
+                >
+                  {col.label}
+                  {sortKey === col.key && <span className="pr-sort-arrow">{sortDir === 'desc' ? ' ▼' : ' ▲'}</span>}
+                </button>
+                {i === 0 && <div className="pr-header-spacer" />}
+              </React.Fragment>
+            ))}
+          </div>
+          {sorted.length === 0 ? (
+            <div className="sim-empty portfolio-empty">No members match "{search}".</div>
+          ) : (
+            sorted.map(m => (
+              <div className="portfolio-row" key={m.member_id}>
+                <div className="pr-name">{m.name}<span className="pr-persona">{m.persona.replace(/_/g, ' ')}</span></div>
+                <div className="pr-track">
+                  <div className="pr-fill" style={{ width: `${(m.lifetime_unclaimed / maxVal) * 100}%` }} />
+                </div>
+                <div className="pr-value mono">${fmt(m.lifetime_unclaimed)}</div>
+                <div className="pr-util mono">{m.utilization_rate != null ? `${Math.round(m.utilization_rate * 100)}%` : '—'}</div>
+                <div className="pr-risk"><RiskBadge tier={m.risk_tier} score={m.risk_score} /></div>
               </div>
-              <div className="pr-value mono">${fmt(m.lifetime_unclaimed)}</div>
-              <div className="pr-util mono">{m.utilization_rate != null ? `${Math.round(m.utilization_rate * 100)}%` : '—'}</div>
-              <div className="pr-risk"><RiskBadge tier={m.risk_tier} score={m.risk_score} /></div>
-            </div>
-          ))}
+            ))
+          )}
         </div>
       </section>
     </>
   )
 }
 
-export default function App() {
+class ErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props)
+    this.state = { hasError: false }
+  }
+
+  static getDerivedStateFromError() {
+    return { hasError: true }
+  }
+
+  componentDidCatch(error, info) {
+    console.error('Graphite Ledger crashed:', error, info)
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="crash-screen">
+          <div className="crash-title">Something went wrong.</div>
+          <div className="crash-sub">
+            Try reloading — if it keeps happening, the backend API may be unreachable.
+          </div>
+          <button className="btn-primary" onClick={() => window.location.reload()}>Reload</button>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
+
+function useTheme() {
+  const [theme, setTheme] = useState(() => {
+    try {
+      const stored = localStorage.getItem(THEME_KEY)
+      if (stored === 'dark' || stored === 'light') return stored
+    } catch {
+      // storage disabled — fall through to OS preference
+    }
+    try {
+      if (window.matchMedia?.('(prefers-color-scheme: dark)').matches) return 'dark'
+    } catch {
+      // matchMedia unavailable — default to light
+    }
+    return 'light'
+  })
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme)
+    try {
+      localStorage.setItem(THEME_KEY, theme)
+    } catch {
+      // private browsing / storage disabled — theme just won't persist
+    }
+  }, [theme])
+  return [theme, setTheme]
+}
+
+function AppShell() {
   const [members, setMembers] = useState([])
   const [selected, setSelected] = useState(null)
   const [view, setView] = useState('member')
   const [refreshKey, setRefreshKey] = useState(0)
+  const [error, setError] = useState(null)
+  const [theme, setTheme] = useTheme()
 
   useEffect(() => {
-    fetch(`${API}/members`).then(r => r.json()).then(list => {
-      setMembers(list)
-      if (list.length) setSelected(list[0].member_id)
-    })
+    let cancelled = false
+    fetchJson(`${API}/members`)
+      .then(list => {
+        if (cancelled) return
+        setMembers(list)
+        if (list.length) setSelected(list[0].member_id)
+      })
+      .catch(e => { if (!cancelled) setError(e.message) })
+    return () => { cancelled = true }
   }, [])
 
   return (
@@ -429,11 +626,19 @@ export default function App() {
           <div className="tagline">Real-time benefit-underutilization analytics</div>
         </div>
         <div className="masthead-right">
+          <button
+            className="theme-toggle"
+            onClick={() => setTheme(t => (t === 'dark' ? 'light' : 'dark'))}
+            aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+          >
+            {theme === 'dark' ? '☀' : '☾'}
+          </button>
           <div className="view-toggle">
             <button className={view === 'member' ? 'active' : ''} onClick={() => setView('member')}>Card member</button>
             <button className={view === 'portfolio' ? 'active' : ''} onClick={() => setView('portfolio')}>Amex view</button>
           </div>
-          {view === 'member' && (
+          {view === 'member' && members.length > 0 && (
             <select className="member-select" value={selected || ''} onChange={e => setSelected(e.target.value)}>
               {members.map(m => <option key={m.member_id} value={m.member_id}>{m.name}</option>)}
             </select>
@@ -442,15 +647,27 @@ export default function App() {
       </header>
 
       <main className="content">
-        {view === 'member' && selected && (
+        {error && <ErrorNote message={error} onRetry={() => window.location.reload()} />}
+        {!error && view === 'member' && selected && (
           <MemberDashboard memberId={selected} refreshKey={refreshKey} onSimFired={() => setRefreshKey(k => k + 1)} />
         )}
-        {view === 'portfolio' && <PortfolioView />}
+        {!error && view === 'member' && !selected && members.length === 0 && (
+          <div className="loading">Loading ledger…</div>
+        )}
+        {!error && view === 'portfolio' && <PortfolioView />}
       </main>
 
       <footer className="foot">
-        Graphite Ledger · hackathon build · 3 benefit categories, single realistic card member dataset
+        Graphite Ledger · 3 benefit categories, single realistic card member dataset
       </footer>
     </div>
+  )
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <AppShell />
+    </ErrorBoundary>
   )
 }

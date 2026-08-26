@@ -12,19 +12,19 @@ Covers:
 Run with: pytest tests/test_new_features.py -v
 """
 
-import sys
 import os
+import sys
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from datetime import date
-from data_generator import Entitlement, CardMember
-from entitlement_engine import map_entitlements_for_member, EntitlementStatus
-from valuation_engine import quantify_member
-from nudge_engine import NudgeRuleEngine, NudgeFatigueController, Nudge
+
+from data_generator import CardMember, Entitlement
 from effectiveness_engine import compute_nudge_effectiveness
+from entitlement_engine import EntitlementStatus, map_entitlements_for_member
+from nudge_engine import Nudge, NudgeFatigueController, NudgeRuleEngine
 from risk_model import compute_member_risk, compute_trend_factor
 from segment_analytics import compute_segment_rollup
-
 
 TEST_CATALOG = [
     Entitlement("CR-DINING", "credit", "Dining Credit", "desc", 10.00, "monthly", "RESTAURANT"),
@@ -182,8 +182,8 @@ def test_percentile_based_risk_avoids_flagging_entire_cohort_when_all_utilizatio
     dataset-wide accounting quirk, not real disengagement). Percentile-based
     scoring should still produce a SPREAD of risk tiers across the cohort
     even when every member's absolute utilization is low."""
-    from risk_model import compute_portfolio_risk
     from data_generator import CardMember
+    from risk_model import compute_portfolio_risk
 
     members = [CardMember(f"M-{i}", f"Member {i}", "persona", "2023-01-01", 12) for i in range(10)]
     # All utilization rates are uniformly low (0.05-0.14) -- an absolute
@@ -214,7 +214,7 @@ def test_trend_factor_detects_rising_unclaimed_value():
 
 def test_trend_factor_neutral_with_insufficient_history():
     statuses = [EntitlementStatus("CR-DINING", "credit", "Dining", "2026-01", "unclaimed", 10.0)]
-    trend, early_avg, recent_avg = compute_trend_factor(statuses)
+    trend, early_avg, _recent_avg = compute_trend_factor(statuses)
     assert trend == 0.0
     assert early_avg is None
 

@@ -38,6 +38,7 @@ def compute_segment_rollup(members, valuations, risk_scores=None):
             "member_count": n,
             "avg_lifetime_unclaimed": round(total_unclaimed / n, 2) if n else 0,
             "total_lifetime_unclaimed": round(total_unclaimed, 2),
+            "total_lifetime_used": round(total_used, 2),
             "avg_utilization_rate": round(avg_utilization, 3) if avg_utilization is not None else None,
         }
 

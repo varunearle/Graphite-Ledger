@@ -34,10 +34,10 @@ Nudges beyond the cap are marked `suppressed_fatigue` and routed to
 `get_digest()` instead of the live feed.
 """
 
-from dataclasses import dataclass, field
-from datetime import date
-from typing import List, Dict
 from collections import defaultdict
+from dataclasses import dataclass
+from datetime import date
+from typing import ClassVar
 
 
 @dataclass
@@ -73,8 +73,8 @@ class NudgeFatigueController:
 
     def __init__(self, weekly_cap: int = 3):
         self.weekly_cap = weekly_cap
-        self._counts: Dict[tuple, int] = defaultdict(int)   # (member_id, week_label) -> count
-        self._digest: Dict[tuple, list] = defaultdict(list)  # (member_id, week_label) -> [Nudge]
+        self._counts: dict[tuple, int] = defaultdict(int)   # (member_id, week_label) -> count
+        self._digest: dict[tuple, list] = defaultdict(list)  # (member_id, week_label) -> [Nudge]
 
     def gate(self, nudge: Nudge, event_date: date) -> Nudge:
         """Decide whether this nudge fires live or gets routed to the digest.
@@ -114,7 +114,9 @@ class NudgeRuleEngine:
     nudge for any that are still unclaimed.
     """
 
-    RULES = {
+    # Shared, read-only across all instances — never mutated after class body
+    # executes, so this is safe as a class attribute (see ClassVar below).
+    RULES: ClassVar[dict] = {
         "FLIGHT_PURCHASE": [
             ("CR-AIRLINE", "high", "You just booked a flight — you still have an airline fee credit available this year.", "annual"),
             ("LG-CENTURION", "medium", "Heading to the airport? You have complimentary Centurion Lounge access on this itinerary.", "monthly"),
@@ -145,7 +147,7 @@ class NudgeRuleEngine:
         # care about raw rule-matching (no capping) keep working unchanged.
         self.fatigue = fatigue_controller
 
-    def evaluate_transaction(self, txn, member_entitlement_statuses) -> List[Nudge]:
+    def evaluate_transaction(self, txn, member_entitlement_statuses) -> list[Nudge]:
         """
         txn: dict with member_id, txn_id, date, category, amount
         member_entitlement_statuses: this member's full EntitlementStatus list
@@ -162,7 +164,7 @@ class NudgeRuleEngine:
         gated = [self.fatigue.gate(n, t_date) for n in raw]
         return [n for n in gated if n.delivery == "live"]
 
-    def _match_rules(self, txn, member_entitlement_statuses) -> List[Nudge]:
+    def _match_rules(self, txn, member_entitlement_statuses) -> list[Nudge]:
         nudges = []
         rules = self.RULES.get(txn["category"], [])
         if not rules:
